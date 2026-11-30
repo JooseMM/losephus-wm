@@ -1,26 +1,8 @@
 use std::cell::RefCell;
 
-use windows::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
-    System::Com::CoUninitialize,
-    UI::{
-        Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
-        WindowsAndMessaging::{
-            DispatchMessageW, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND,
-            EVENT_SYSTEM_MINIMIZEEND, GetForegroundWindow, GetMessageW, MSG, PostMessageW,
-            PostQuitMessage, TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-            WM_CLOSE,
-        },
-    },
-};
+use windows::Win32::System::Com::CoUninitialize;
 
-use crate::{
-    core::{AppState, get_window_title, skip_window},
-    events::{
-        HotkeyEvents::{self, WmActionQuit},
-        register_hotkeys,
-    },
-};
+use crate::{core::AppState, events::initialize_event_listening};
 
 pub mod core;
 pub mod events;
@@ -29,7 +11,7 @@ thread_local! {
     static APP_STATE: RefCell<Option<AppState>> = const { RefCell::new(None) };
 }
 
-pub fn set_thread_window(state: AppState) {
+pub fn set_thread_state(state: AppState) {
     APP_STATE.with(|cell| {
         *cell.borrow_mut() = Some(state);
     });
@@ -55,57 +37,10 @@ fn main() {
         }
     };
 
-    set_thread_window(state);
+    set_thread_state(state);
 
-    if let Err(e) = register_hotkeys() {
-        return exit(Some(&e.to_string()));
-    }
-
-    let hook = unsafe {
-        SetWinEventHook(
-            EVENT_SYSTEM_FOREGROUND,
-            EVENT_OBJECT_CLOAKED,
-            None,
-            Some(win_event_proc),
-            0,
-            0,
-            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
-        )
-    };
-    if hook.is_invalid() {
-        exit(Some("ERROR: failure setting event hook."));
-        return;
-    }
-
-    unsafe {
-        let mut msg = MSG {
-            hwnd: HWND::default(),
-            message: 0,
-            wParam: WPARAM(0),
-            lParam: LPARAM(0),
-            time: 0,
-            pt: Default::default(),
-        };
-
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            if msg.wParam.0 as i32 == HotkeyEvents::WmActionQuit as i32 {
-                let current = GetForegroundWindow();
-                if let Err(e) = PostMessageW(Some(current), WM_CLOSE, WPARAM(0), LPARAM(0)) {
-                    eprintln!(
-                        "ERROR: unable to close the desire window {err}",
-                        err = e.to_string()
-                    );
-                }
-            }
-
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-
-        let _ = UnhookWinEvent(hook);
-    }
-
-    exit(None);
+    let listening_err = initialize_event_listening();
+    exit(listening_err.map(|err| err.to_string()).as_deref());
 }
 
 fn exit(e: Option<&str>) {
@@ -117,30 +52,4 @@ fn exit(e: Option<&str>) {
     unsafe {
         CoUninitialize();
     }
-}
-
-pub unsafe extern "system" fn win_event_proc(
-    _h_win_event_hook: HWINEVENTHOOK,
-    event: u32,
-    hwnd: HWND,
-    _id_object: i32,
-    _id_child: i32,
-    _dw_event_thread: u32,
-    _dwms_event_time: u32,
-) {
-    // APP_STATE.with(|cell| {
-    //     if let Some(state) = cell.borrow_mut().as_mut() {
-    //         println!("{}", state.desktops().len());
-    //     }
-    // });
-
-    match event {
-        EVENT_OBJECT_SHOW | EVENT_SYSTEM_MINIMIZEEND => {
-            if !skip_window(hwnd) {
-                let title = get_window_title(hwnd);
-                println!("Title: {title}");
-            }
-        }
-        _ => (),
-    };
 }
