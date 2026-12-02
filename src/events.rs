@@ -4,16 +4,20 @@ use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
-        Input::KeyboardAndMouse::{MOD_ALT, RegisterHotKey},
+        Input::KeyboardAndMouse::{MOD_ALT, MOD_SHIFT, RegisterHotKey, UnregisterHotKey},
         WindowsAndMessaging::{
-            DispatchMessageW, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND,
-            EVENT_SYSTEM_MINIMIZEEND, GetForegroundWindow, GetMessageW, MSG, PostMessageW,
-            TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE,
+            DispatchMessageW, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW,
+            EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
+            GetForegroundWindow, GetMessageW, MSG, PostMessageW, PostQuitMessage, TranslateMessage,
+            WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE,
         },
     },
 };
 
-use crate::core::{get_window_title, skip_window};
+use crate::{
+    core::{with_desktop_context, with_desktop_context_mut},
+    window::{DestroyedWindow, HidingWindow, TrackableWindow},
+};
 #[repr(i32)]
 pub enum HotkeyEvents {
     WmActionOrganize = 1,
@@ -41,6 +45,7 @@ pub enum HotkeyEvents {
 #[derive(Debug)]
 pub enum HotkeysEventFailure {
     RegisteringFailure(String),
+    UnregisteringFailure(String),
 }
 
 #[derive(Debug)]
@@ -58,8 +63,31 @@ impl fmt::Display for HotkeysEventFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::RegisteringFailure(e) => write!(f, "failed to register hotkey: {e}"),
+            Self::UnregisteringFailure(e) => {
+                write!(f, "failed to register hotkey: {e}")
+            }
         }
     }
+}
+
+pub fn unregister_hotkeys() -> Result<(), HotkeysEventFailure> {
+    unsafe {
+        UnregisterHotKey(None, HotkeyEvents::WmActionOrganize as i32)
+            .map_err(|e| HotkeysEventFailure::UnregisteringFailure(e.to_string()))?;
+
+        UnregisterHotKey(None, HotkeyEvents::WmActionKillWindow as i32)
+            .map_err(|e| HotkeysEventFailure::UnregisteringFailure(e.to_string()))?;
+
+        UnregisterHotKey(None, HotkeyEvents::WmActionQuit as i32)
+            .map_err(|e| HotkeysEventFailure::UnregisteringFailure(e.to_string()))?;
+
+        UnregisterHotKey(None, HotkeyEvents::WmActionFocusDesktop1 as i32)
+            .map_err(|e| HotkeysEventFailure::UnregisteringFailure(e.to_string()))?;
+
+        UnregisterHotKey(None, HotkeyEvents::WmActionFocusDesktop2 as i32)
+            .map_err(|e| HotkeysEventFailure::UnregisteringFailure(e.to_string()))?;
+    }
+    Ok(())
 }
 
 pub fn register_hotkeys() -> Result<(), HotkeysEventFailure> {
@@ -79,6 +107,36 @@ pub fn register_hotkeys() -> Result<(), HotkeysEventFailure> {
             HotkeyEvents::WmActionKillWindow as i32,
             MOD_ALT,
             0x51, /* Q */
+        )
+        .map_err(|e| {
+            return HotkeysEventFailure::RegisteringFailure(e.to_string());
+        })?;
+
+        RegisterHotKey(
+            None,
+            HotkeyEvents::WmActionQuit as i32,
+            MOD_ALT | MOD_SHIFT,
+            0x51, /* Q */
+        )
+        .map_err(|e| {
+            return HotkeysEventFailure::RegisteringFailure(e.to_string());
+        })?;
+
+        RegisterHotKey(
+            None,
+            HotkeyEvents::WmActionFocusDesktop1 as i32,
+            MOD_ALT,
+            0x31, /* 1 */
+        )
+        .map_err(|e| {
+            return HotkeysEventFailure::RegisteringFailure(e.to_string());
+        })?;
+
+        RegisterHotKey(
+            None,
+            HotkeyEvents::WmActionFocusDesktop2 as i32,
+            MOD_ALT,
+            0x32, /* 2 */
         )
         .map_err(|e| {
             return HotkeysEventFailure::RegisteringFailure(e.to_string());
@@ -119,7 +177,9 @@ pub fn initialize_event_listening() -> Option<String> {
         };
 
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            if msg.wParam.0 as i32 == HotkeyEvents::WmActionKillWindow as i32 {
+            let id = msg.wParam.0 as i32;
+
+            if id == HotkeyEvents::WmActionKillWindow as i32 {
                 let current = GetForegroundWindow();
                 if let Err(e) = PostMessageW(Some(current), WM_CLOSE, WPARAM(0), LPARAM(0)) {
                     eprintln!(
@@ -127,6 +187,39 @@ pub fn initialize_event_listening() -> Option<String> {
                         err = e.to_string()
                     );
                 }
+                continue;
+            }
+
+            if id == HotkeyEvents::WmActionQuit as i32 {
+                PostQuitMessage(0);
+                continue;
+            }
+
+            if id == HotkeyEvents::WmActionOrganize as i32 {
+                with_desktop_context(|ctx| {
+                    if let Some(dimensions) = ctx.dimensions() {
+                        if let Err(e) = ctx.apply_fibonacci_layout(dimensions) {
+                            eprintln!("ERROR: {e}");
+                        }
+                    }
+                });
+                continue;
+            }
+
+            if id == HotkeyEvents::WmActionFocusDesktop1 as i32 {
+                with_desktop_context(|ctx| match ctx.focus_desktop(0) {
+                    Ok(_) => (),
+                    Err(e) => eprintln!("ERROR: {e}"),
+                });
+                continue;
+            }
+
+            if id == HotkeyEvents::WmActionFocusDesktop2 as i32 {
+                with_desktop_context(|ctx| match ctx.focus_desktop(1) {
+                    Ok(_) => (),
+                    Err(e) => eprintln!("ERROR: {e}"),
+                });
+                continue;
             }
 
             let _ = TranslateMessage(&msg);
@@ -150,11 +243,52 @@ unsafe extern "system" fn win_event_proc(
 ) {
     match event {
         EVENT_OBJECT_SHOW | EVENT_SYSTEM_MINIMIZEEND => {
-            if !skip_window(hwnd) {
-                let title = get_window_title(hwnd);
-                println!("Title: {title}");
+            with_desktop_context_mut(|state| {
+                if let Ok(window) = TrackableWindow::new(hwnd, state.desktop_manager()) {
+                    println!("tracking: {window}");
+                    match state.track_window(window) {
+                        Ok(_) => (),
+                        Err(e) => return eprintln!("ERROR: {err}", err = e.to_string()),
+                    }
+                }
+            });
+        }
+        EVENT_OBJECT_DESTROY => {
+            if let Ok(closing) = DestroyedWindow::new(hwnd) {
+                with_desktop_context_mut(|state| match state.untrack_window(&closing) {
+                    Ok(_) => (),
+                    Err(e) => return eprintln!("ERROR: {err}", err = e.to_string()),
+                });
             }
         }
+
+        EVENT_SYSTEM_MINIMIZESTART => {
+            if let Ok(closing) = HidingWindow::new(hwnd) {
+                with_desktop_context_mut(|state| match state.untrack_window(&closing) {
+                    Ok(_) => (),
+                    Err(e) => return eprintln!("ERROR: {err}", err = e.to_string()),
+                });
+            }
+        }
+
+        EVENT_SYSTEM_FOREGROUND => {
+            with_desktop_context_mut(|state| {
+                if let Ok(window) = TrackableWindow::new(hwnd, state.desktop_manager()) {
+                    match state.update_focus(window) {
+                        Ok(_) => (),
+                        Err(e) => eprint!("ERROR: {e}"),
+                    }
+                }
+            });
+        }
+        // EVENT_OBJECT_CLOAKED => {
+        // if (!is_window_usable(hwnd) || GetWindow(hwnd, GW_OWNER) != NULL ||
+        //     should_exclude(hwnd))
+        //
+        // printf("[START]: EVENT_OBJECT_CLOAKED\n");
+        // handle_window_desktop_change(hwnd);
+        // printf("[END]: EVENT_OBJECT_CLOAKED\n");
+        // }
         _ => (),
     };
 }
