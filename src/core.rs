@@ -235,6 +235,8 @@ impl State {
             window.unzoomed_if_needed();
             let target = window.handler();
 
+            println!("{window}");
+
             let win_x = rx;
             let win_y = ry;
             let mut win_w = rw;
@@ -335,24 +337,59 @@ impl State {
         {
             Some((index, windows)) => {
                 self.focus_desktop_index = Some(index);
-                Ok(windows.push(window))
+                windows.push(window);
+                self.focus_window_index = Some(windows.iter().count());
+                Ok(())
             }
-            None => Ok(self.desktops.push((desktop_id, vec![window]))),
+            None => {
+                self.desktops.push((desktop_id, vec![window]));
+                self.focus_desktop_index = Some(self.desktops.iter().count());
+                self.focus_desktop_index = Some(0);
+                Ok(())
+            }
         }
     }
 
     pub fn update_focus(&mut self, target: TrackableWindow) -> Result<(), DesktopFailure> {
-        for (d_index, (_, windows)) in self.desktops.iter().enumerate() {
-            if let Some(w_index) = windows.iter().position(|w| w.handler() == target.handler()) {
-                self.focus_window_index = Some(w_index);
-                self.focus_desktop_index = Some(d_index);
-                return Ok(());
-            }
-        }
+        let current_desktop = self.get_desktop_id(target.handler())?;
 
-        Err(DesktopFailure::FocusingWindowFailure(
-            "window not being tracked".into(),
-        ))
+        match self
+            .desktops
+            .iter()
+            .enumerate()
+            .position(|(_, (d_id, _))| *d_id == current_desktop)
+        {
+            Some(desktop_index) => {
+                for (index, (_, windows)) in self.desktops.iter_mut().enumerate() {
+                    if index == desktop_index {
+                        match windows.iter().position(|w| w.handler() == target.handler()) {
+                            Some(idx) => {
+                                self.focus_window_index = Some(idx);
+                            }
+                            None => {
+                                windows.push(target);
+                                self.focus_window_index = Some(0);
+                            }
+                        }
+
+                        self.focus_desktop_index = Some(index);
+                        continue;
+                    }
+
+                    windows.retain_mut(|w| w.handler() != target.handler());
+                }
+            }
+            None => {
+                for (_, w) in self.desktops.iter_mut() {
+                    w.retain_mut(|w| w.handler() == target.handler());
+                }
+                self.desktops.push((current_desktop, vec![target]));
+                self.focus_desktop_index = Some(self.desktops.iter().count());
+                self.focus_window_index = Some(0);
+            }
+        };
+
+        Ok(())
     }
 
     pub fn move_to_top(&mut self) -> Result<(), DesktopFailure> {
