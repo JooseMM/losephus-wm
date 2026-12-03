@@ -127,7 +127,6 @@ impl HidingWindow {
 
             /* should be minimize */
             if !IsIconic(hwnd).as_bool() {
-                dbg!("is minimize");
                 return default_err;
             }
 
@@ -140,29 +139,24 @@ impl HidingWindow {
                 std::mem::size_of::<u32>() as u32,
             );
             if cloaked_res.is_ok() && cloaked != 0 {
-                dbg!("is clocked");
                 return default_err;
             }
 
             /* if there is a window parent skip (This is a child window) */
             if GetWindow(hwnd, GW_OWNER).is_ok() {
-                dbg!("has parent");
                 return default_err;
             }
 
             if !IsWindowVisible(hwnd).as_bool() {
-                dbg!("is invisible");
                 return default_err;
             }
 
             if GetWindowTextLengthW(hwnd) == 0 {
-                dbg!("has zero text");
                 return default_err;
             }
 
             let style = WINDOW_STYLE(GetWindowLongPtrW(hwnd, GWL_STYLE) as u32);
             if style.contains(WS_CHILD) {
-                dbg!("contains style child");
                 return default_err;
             }
 
@@ -188,36 +182,30 @@ impl TrackableWindow {
         unsafe {
             /* is minimize */
             if IsIconic(hwnd).as_bool() {
-                // dbg!("is_iconic");
                 return default_err;
             }
 
             /* if there is a window parent skip (This is a child window) */
             if let Ok(owner) = GetWindow(hwnd, GW_OWNER) {
                 if !owner.is_invalid() {
-                    // dbg!("parent");
                     return default_err;
                 }
             }
 
             if !IsWindowVisible(hwnd).as_bool() {
-                // dbg!("invisible");
                 return default_err;
             }
 
             if GetWindowTextLengthW(hwnd) == 0 {
-                // dbg!("text 0");
                 return default_err;
             }
 
             let style = WINDOW_STYLE(GetWindowLongPtrW(hwnd, GWL_STYLE) as u32);
             if style.contains(WS_CHILD) {
-                // dbg!("style child");
                 return default_err;
             }
 
             if should_exclude_by_classname(hwnd) {
-                // dbg!("excluded");
                 return default_err;
             }
 
@@ -238,7 +226,6 @@ impl TrackableWindow {
                     .unwrap_or(true);
 
                 if on_current {
-                    // dbg!("cloacked");
                     return default_err;
                 }
             }

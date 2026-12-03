@@ -2,6 +2,8 @@ use core::fmt;
 use std::{
     cell::RefCell,
     fmt::{Display, Formatter},
+    thread::sleep,
+    time::Duration,
 };
 
 use windows::{
@@ -84,8 +86,8 @@ impl Display for DesktopFailure {
 #[derive(Clone, Debug)]
 pub struct State {
     desktop_manager: IVirtualDesktopManager,
-    focus_window_handler: Option<usize>,
-    focus_desktop_id: Option<usize>,
+    focus_window_index: Option<usize>,
+    focus_desktop_index: Option<usize>,
     desktops: Vec<(GUID, Vec<TrackableWindow>)>,
     dimensions: Option<Dimensions>,
 }
@@ -177,12 +179,11 @@ impl State {
                     focus_window_index = Some(index);
                 }
             }
-            dbg!(focus_desktop_index, focus_window_index);
 
             let state = Self {
                 desktop_manager,
-                focus_window_handler: None,
-                focus_desktop_id: focus_desktop_index,
+                focus_window_index: None,
+                focus_desktop_index,
                 desktops,
                 dimensions,
             };
@@ -222,7 +223,7 @@ impl State {
         let mut rh: f32 = (screen_h as f32) - (gap * 2.0_f32);
 
         let desktop_index = self
-            .focus_desktop_id
+            .focus_desktop_index
             .ok_or_else(|| DesktopFailure::DesktopNotFound)?;
         let windows = self
             .desktops
@@ -323,27 +324,28 @@ impl State {
     }
 
     pub fn track_window(&mut self, window: TrackableWindow) -> Result<(), DesktopFailure> {
-        let desktop = self
-            .focus_desktop_id
-            .ok_or_else(|| DesktopFailure::DesktopNotFound)?;
-        let windows = self
+        let desktop_id = self.get_desktop_id(window.handler())?;
+
+        match self
             .desktops
-            .get_mut(desktop)
-            .map(|(_, windows)| windows)
-            .ok_or_else(|| DesktopFailure::DesktopNotFound)?;
-
-        if windows.iter().any(|w| w.handler() == window.handler()) {
-            return Ok(());
+            .iter_mut()
+            .enumerate()
+            .find(|(_, (_desktop_id, _))| *_desktop_id == desktop_id)
+            .map(|(index, (_, windows))| (index, windows))
+        {
+            Some((index, windows)) => {
+                self.focus_desktop_index = Some(index);
+                Ok(windows.push(window))
+            }
+            None => Ok(self.desktops.push((desktop_id, vec![window]))),
         }
-
-        return Ok(windows.push(window));
     }
 
     pub fn update_focus(&mut self, target: TrackableWindow) -> Result<(), DesktopFailure> {
         for (d_index, (_, windows)) in self.desktops.iter().enumerate() {
             if let Some(w_index) = windows.iter().position(|w| w.handler() == target.handler()) {
-                self.focus_window_handler = Some(w_index);
-                self.focus_desktop_id = Some(d_index);
+                self.focus_window_index = Some(w_index);
+                self.focus_desktop_index = Some(d_index);
                 return Ok(());
             }
         }
@@ -354,11 +356,10 @@ impl State {
     }
 
     pub fn move_to_top(&mut self) -> Result<(), DesktopFailure> {
-        dbg!(self.focus_desktop_id, self.focus_window_handler);
         let focus_desktop_index = self
-            .focus_desktop_id
+            .focus_desktop_index
             .ok_or_else(|| DesktopFailure::DesktopNotFound)?;
-        let focus_window_index = self.focus_window_handler.ok_or_else(|| {
+        let focus_window_index = self.focus_window_index.ok_or_else(|| {
             DesktopFailure::WindowManipulationFailure("handler not being tracked".into())
         })?;
 
@@ -374,9 +375,24 @@ impl State {
         Ok(())
     }
 
+    fn get_desktop_id(&self, handler: HWND) -> Result<GUID, DesktopFailure> {
+        for _ in 0..3 {
+            if let Ok(id) = unsafe { self.desktop_manager.GetWindowDesktopId(handler) } {
+                return Ok(id);
+            }
+            sleep(Duration::from_millis(20));
+        }
+        Err(DesktopFailure::DesktopNotFound)
+    }
+
     pub fn focus_desktop(&self, index: usize) -> Result<(), DesktopFailure> {
         for (i, (_, windows)) in self.desktops.iter().enumerate() {
             if i == index {
+                if windows.is_empty() {
+                    return Err(DesktopFailure::FocusingWindowFailure(
+                        "desktop has no tracked windows".into(),
+                    ));
+                }
                 if let Some(w) = windows.first() {
                     let handler = w.handler();
                     unsafe {
@@ -390,7 +406,7 @@ impl State {
         }
 
         Err(DesktopFailure::FocusingWindowFailure(
-            "window is not being tracked.".into(),
+            "desktop has no tracked windows".into(),
         ))
     }
 }
