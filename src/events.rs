@@ -129,6 +129,36 @@ pub fn register_hotkeys() -> Result<(), HotkeysEventFailure> {
 
         RegisterHotKey(
             None,
+            HotkeyEvents::WmActionFocusDesktop3 as i32,
+            MOD_ALT,
+            0x33, /* 3 */
+        )
+        .map_err(|e| {
+            return HotkeysEventFailure::RegisteringFailure(e.to_string());
+        })?;
+
+        RegisterHotKey(
+            None,
+            HotkeyEvents::WmActionFocusDesktop4 as i32,
+            MOD_ALT,
+            0x34, /* 4 */
+        )
+        .map_err(|e| {
+            return HotkeysEventFailure::RegisteringFailure(e.to_string());
+        })?;
+
+        RegisterHotKey(
+            None,
+            HotkeyEvents::WmActionFocusDesktop5 as i32,
+            MOD_ALT,
+            0x35, /* 5 */
+        )
+        .map_err(|e| {
+            return HotkeysEventFailure::RegisteringFailure(e.to_string());
+        })?;
+
+        RegisterHotKey(
+            None,
             HotkeyEvents::WmActionMoveToTop as i32,
             MOD_ALT,
             0x46, /* F */
@@ -209,6 +239,30 @@ pub fn initialize_event_listening() -> Option<String> {
 
             if id == HotkeyEvents::WmActionFocusDesktop2 as i32 {
                 with_desktop_context(|ctx| match ctx.focus_desktop(1) {
+                    Ok(_) => (),
+                    Err(e) => eprintln!("ERROR: {e}"),
+                });
+                continue;
+            }
+
+            if id == HotkeyEvents::WmActionFocusDesktop3 as i32 {
+                with_desktop_context(|ctx| match ctx.focus_desktop(2) {
+                    Ok(_) => (),
+                    Err(e) => eprintln!("ERROR: {e}"),
+                });
+                continue;
+            }
+
+            if id == HotkeyEvents::WmActionFocusDesktop4 as i32 {
+                with_desktop_context(|ctx| match ctx.focus_desktop(3) {
+                    Ok(_) => (),
+                    Err(e) => eprintln!("ERROR: {e}"),
+                });
+                continue;
+            }
+
+            if id == HotkeyEvents::WmActionFocusDesktop5 as i32 {
+                with_desktop_context(|ctx| match ctx.focus_desktop(4) {
                     Ok(_) => (),
                     Err(e) => eprintln!("ERROR: {e}"),
                 });

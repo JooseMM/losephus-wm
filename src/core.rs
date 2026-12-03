@@ -1,7 +1,6 @@
 use core::fmt;
 use std::{
     cell::RefCell,
-    collections::HashMap,
     fmt::{Display, Formatter},
 };
 
@@ -12,9 +11,12 @@ use windows::{
             Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
             Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
         },
-        System::Com::{
-            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-            CoUninitialize,
+        System::{
+            Com::{
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+                CoUninitialize,
+            },
+            Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW},
         },
         UI::{
             HiDpi::GetDpiForWindow,
@@ -25,7 +27,7 @@ use windows::{
             },
         },
     },
-    core::GUID,
+    core::{GUID, w},
 };
 
 use crate::{
@@ -44,7 +46,7 @@ pub enum DesktopFailure {
     ScreenDimensionTrackingFailure,
     WindowManipulationFailure(String),
     DesktopNotFound,
-    NotDesktopAvailable,
+    NoDesktopAvailable,
     FocusingWindowFailure(String),
 }
 
@@ -66,7 +68,7 @@ impl Display for DesktopFailure {
             Self::DesktopNotFound => {
                 write!(f, "desktop not found.")
             }
-            Self::NotDesktopAvailable => {
+            Self::NoDesktopAvailable => {
                 write!(f, "no desktop are available right now.")
             }
             Self::COMInitializationFailure => {
@@ -82,9 +84,9 @@ impl Display for DesktopFailure {
 #[derive(Clone, Debug)]
 pub struct State {
     desktop_manager: IVirtualDesktopManager,
-    focus_window_handler: Option<HWND>,
-    focus_desktop_id: Option<GUID>,
-    desktops: HashMap<GUID, Vec<TrackableWindow>>,
+    focus_window_handler: Option<usize>,
+    focus_desktop_id: Option<usize>,
+    desktops: Vec<(GUID, Vec<TrackableWindow>)>,
     dimensions: Option<Dimensions>,
 }
 
@@ -116,9 +118,13 @@ impl Dimensions {
 impl State {
     pub fn initialize() -> Result<(), DesktopFailure> {
         let mut windows: Vec<TrackableWindow> = vec![];
-        let mut focus_desktop_id: Option<GUID> = None;
-        let mut focus_window_handler: Option<HWND> = None;
+        let mut focus_desktop_index: Option<usize> = None;
+        let mut focus_window_index: Option<usize> = None;
         let mut dimensions: Option<Dimensions> = None;
+        let mut desktops = virtual_desktop_order()?
+            .into_iter()
+            .map(|id| (id, Vec::new()))
+            .collect::<Vec<(GUID, Vec<TrackableWindow>)>>();
 
         unsafe {
             let res = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -138,33 +144,9 @@ impl State {
             )
             .map_err(|e| DesktopFailure::TrackingWindowsFailure(e.to_string()))?;
 
-            if let Some(win) = windows.first() {
-                focus_desktop_id = Some(
-                    win.get_system_desktop_parent_id(&desktop_manager)
-                        .map_err(|e| {
-                            DesktopFailure::DesktopManagerInitializationFailure(e.to_string())
-                        })?,
-                );
-            }
-
             let focus_hwnd = GetForegroundWindow();
-            if !focus_hwnd.is_invalid() {
-                focus_desktop_id = Some(
-                    desktop_manager
-                        .GetWindowDesktopId(focus_hwnd)
-                        .map_err(|_| DesktopFailure::DesktopNotFound)?,
-                );
-            }
 
-            let mut desktops: HashMap<GUID, Vec<TrackableWindow>> = HashMap::new();
-            for window in &windows {
-                if let None = focus_window_handler
-                    && !focus_hwnd.is_invalid()
-                    && window.handler() == focus_hwnd
-                {
-                    focus_window_handler = Some(focus_hwnd);
-                }
-
+            for (index, window) in windows.iter().enumerate() {
                 let id = desktop_manager
                     .GetWindowDesktopId(window.handler())
                     .map_err(|_| DesktopFailure::DesktopNotFound)?;
@@ -176,18 +158,31 @@ impl State {
                         .transpose()?;
                 }
 
-                match desktops.get_mut(&id) {
-                    Some(windows) => windows.push(*window),
-                    None => {
-                        desktops.insert(id, vec![*window]);
-                    }
-                };
+                let parent_index = desktops
+                    .iter()
+                    .position(|(_id, _)| id == *_id)
+                    .ok_or_else(|| DesktopFailure::DesktopNotFound)?;
+
+                desktops
+                    .get_mut(parent_index)
+                    .ok_or_else(|| DesktopFailure::DesktopNotFound)
+                    .map(|(_, w)| w)?
+                    .push(*window);
+
+                if let None = focus_window_index
+                    && !focus_hwnd.is_invalid()
+                    && focus_hwnd == window.handler()
+                {
+                    focus_desktop_index = Some(parent_index);
+                    focus_window_index = Some(index);
+                }
             }
+            dbg!(focus_desktop_index, focus_window_index);
 
             let state = Self {
                 desktop_manager,
                 focus_window_handler: None,
-                focus_desktop_id,
+                focus_desktop_id: focus_desktop_index,
                 desktops,
                 dimensions,
             };
@@ -226,13 +221,13 @@ impl State {
         let mut rw: f32 = (screen_w as f32) - (gap * 2.0_f32);
         let mut rh: f32 = (screen_h as f32) - (gap * 2.0_f32);
 
+        let desktop_index = self
+            .focus_desktop_id
+            .ok_or_else(|| DesktopFailure::DesktopNotFound)?;
         let windows = self
             .desktops
-            .get(
-                &self
-                    .focus_desktop_id
-                    .ok_or_else(|| DesktopFailure::DesktopNotFound)?,
-            )
+            .get(desktop_index)
+            .map(|(_, windows)| windows)
             .ok_or_else(|| DesktopFailure::DesktopNotFound)?;
 
         for (index, window) in windows.iter().enumerate() {
@@ -333,7 +328,8 @@ impl State {
             .ok_or_else(|| DesktopFailure::DesktopNotFound)?;
         let windows = self
             .desktops
-            .get_mut(&desktop)
+            .get_mut(desktop)
+            .map(|(_, windows)| windows)
             .ok_or_else(|| DesktopFailure::DesktopNotFound)?;
 
         if windows.iter().any(|w| w.handler() == window.handler()) {
@@ -344,55 +340,35 @@ impl State {
     }
 
     pub fn update_focus(&mut self, target: TrackableWindow) -> Result<(), DesktopFailure> {
-        let desktop = self.desktops.iter().find(|(_, windows)| {
-            if windows.iter().any(|w| w.handler() == target.handler()) {
-                return true;
+        for (d_index, (_, windows)) in self.desktops.iter().enumerate() {
+            if let Some(w_index) = windows.iter().position(|w| w.handler() == target.handler()) {
+                self.focus_window_handler = Some(w_index);
+                self.focus_desktop_id = Some(d_index);
+                return Ok(());
             }
+        }
 
-            false
-        });
-
-        match desktop {
-            Some((desktop_id, win)) => {
-                match win.iter().find(|w| w.handler() == target.handler()) {
-                    Some(w) => {
-                        self.focus_window_handler = Some(w.handler());
-                    }
-                    None => self.focus_window_handler = None,
-                };
-
-                self.focus_desktop_id = Some(*desktop_id);
-            }
-            None => {
-                self.focus_window_handler = None;
-                self.focus_desktop_id = None;
-            }
-        };
-
-        Ok(())
+        Err(DesktopFailure::FocusingWindowFailure(
+            "window not being tracked".into(),
+        ))
     }
 
     pub fn move_to_top(&mut self) -> Result<(), DesktopFailure> {
         dbg!(self.focus_desktop_id, self.focus_window_handler);
-        let focus_desktop_id = self
+        let focus_desktop_index = self
             .focus_desktop_id
             .ok_or_else(|| DesktopFailure::DesktopNotFound)?;
-        let focus_handler = self.focus_window_handler.ok_or_else(|| {
+        let focus_window_index = self.focus_window_handler.ok_or_else(|| {
             DesktopFailure::WindowManipulationFailure("handler not being tracked".into())
         })?;
 
         let windows = self
             .desktops
-            .get_mut(&focus_desktop_id)
+            .get_mut(focus_desktop_index)
+            .map(|(_, w)| w)
             .ok_or_else(|| DesktopFailure::DesktopNotFound)?;
-        let idx = windows
-            .iter()
-            .position(|w| w.handler() == focus_handler)
-            .ok_or_else(|| {
-                DesktopFailure::WindowManipulationFailure("handler not being tracked".into())
-            })?;
 
-        let window = windows.remove(idx);
+        let window = windows.remove(focus_window_index);
         windows.insert(0, window);
 
         Ok(())
@@ -513,5 +489,51 @@ fn extract_dimensions(handler: HWND) -> Result<Dimensions, DesktopFailure> {
             work_area.bottom - work_area.top,
             10.0_f32 * scale_factor,
         ));
+    }
+}
+
+fn virtual_desktop_order() -> Result<Vec<GUID>, DesktopFailure> {
+    let key = w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops");
+    let value = w!("VirtualDesktopIDs");
+
+    unsafe {
+        let mut size = 0u32;
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key,
+            value,
+            RRF_RT_REG_BINARY,
+            None,
+            None,
+            Some(&mut size),
+        )
+        .ok()
+        .map_err(|_| DesktopFailure::DesktopNotFound)?;
+
+        let mut buf = vec![0u8; size as usize];
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key,
+            value,
+            RRF_RT_REG_BINARY,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+        .ok()
+        .map_err(|_| DesktopFailure::DesktopNotFound)?;
+
+        Ok(buf
+            .chunks_exact(16)
+            .map(|b| {
+                GUID::from_values(
+                    u32::from_le_bytes(b[0..4].try_into().unwrap()),
+                    u16::from_le_bytes(b[4..6].try_into().unwrap()),
+                    u16::from_le_bytes(b[6..8].try_into().unwrap()),
+                    b[8..16].try_into().unwrap(),
+                )
+            })
+            .filter(|id| *id != GUID::zeroed())
+            .collect())
     }
 }
