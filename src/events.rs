@@ -18,45 +18,27 @@ use crate::{
     core::{with_desktop_context, with_desktop_context_mut},
     window::{DestroyedWindow, HidingWindow, TrackableWindow},
 };
+
 #[repr(i32)]
 pub enum HotkeyEvents {
     WmActionOrganize = 1,
     WmActionQuit,
     WmActionKillWindow,
     WmActionOpenTerminal,
-    WmActionResetState,
 
-    WmActionMoveUp,
-    WmActionMoveDown,
-    WmActionMoveRight,
-    WmActionMoveLeft,
+    WmActionMoveToTop,
 
     WmActionFocusDesktop1,
     WmActionFocusDesktop2,
     WmActionFocusDesktop3,
     WmActionFocusDesktop4,
     WmActionFocusDesktop5,
-    WmActionFocusDesktop6,
-    WmActionFocusDesktop7,
-    WmActionFocusDesktop8,
-    WmActionFocusDesktop9,
 }
 
 #[derive(Debug)]
 pub enum HotkeysEventFailure {
     RegisteringFailure(String),
     UnregisteringFailure(String),
-}
-
-#[derive(Debug)]
-pub enum GeneralEventFailure {}
-
-impl fmt::Display for GeneralEventFailure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            _ => write!(f, ""),
-        }
-    }
 }
 
 impl fmt::Display for HotkeysEventFailure {
@@ -85,6 +67,9 @@ pub fn unregister_hotkeys() -> Result<(), HotkeysEventFailure> {
             .map_err(|e| HotkeysEventFailure::UnregisteringFailure(e.to_string()))?;
 
         UnregisterHotKey(None, HotkeyEvents::WmActionFocusDesktop2 as i32)
+            .map_err(|e| HotkeysEventFailure::UnregisteringFailure(e.to_string()))?;
+
+        UnregisterHotKey(None, HotkeyEvents::WmActionMoveToTop as i32)
             .map_err(|e| HotkeysEventFailure::UnregisteringFailure(e.to_string()))?;
     }
     Ok(())
@@ -137,6 +122,16 @@ pub fn register_hotkeys() -> Result<(), HotkeysEventFailure> {
             HotkeyEvents::WmActionFocusDesktop2 as i32,
             MOD_ALT,
             0x32, /* 2 */
+        )
+        .map_err(|e| {
+            return HotkeysEventFailure::RegisteringFailure(e.to_string());
+        })?;
+
+        RegisterHotKey(
+            None,
+            HotkeyEvents::WmActionMoveToTop as i32,
+            MOD_ALT,
+            0x46, /* F */
         )
         .map_err(|e| {
             return HotkeysEventFailure::RegisteringFailure(e.to_string());
@@ -197,10 +192,8 @@ pub fn initialize_event_listening() -> Option<String> {
 
             if id == HotkeyEvents::WmActionOrganize as i32 {
                 with_desktop_context(|ctx| {
-                    if let Some(dimensions) = ctx.dimensions() {
-                        if let Err(e) = ctx.apply_fibonacci_layout(dimensions) {
-                            eprintln!("ERROR: {e}");
-                        }
+                    if let Err(e) = ctx.apply_fibonacci_layout() {
+                        eprintln!("ERROR: {e}");
                     }
                 });
                 continue;
@@ -218,6 +211,20 @@ pub fn initialize_event_listening() -> Option<String> {
                 with_desktop_context(|ctx| match ctx.focus_desktop(1) {
                     Ok(_) => (),
                     Err(e) => eprintln!("ERROR: {e}"),
+                });
+                continue;
+            }
+
+            if id == HotkeyEvents::WmActionMoveToTop as i32 {
+                with_desktop_context_mut(|ctx| {
+                    if let Err(e) = ctx.move_to_top() {
+                        eprintln!("ERROR: {e}");
+                        return;
+                    }
+
+                    if let Err(e) = ctx.apply_fibonacci_layout() {
+                        eprintln!("ERROR: {e}");
+                    }
                 });
                 continue;
             }
@@ -245,7 +252,6 @@ unsafe extern "system" fn win_event_proc(
         EVENT_OBJECT_SHOW | EVENT_SYSTEM_MINIMIZEEND => {
             with_desktop_context_mut(|state| {
                 if let Ok(window) = TrackableWindow::new(hwnd, state.desktop_manager()) {
-                    println!("tracking: {window}");
                     match state.track_window(window) {
                         Ok(_) => (),
                         Err(e) => return eprintln!("ERROR: {err}", err = e.to_string()),
@@ -281,14 +287,6 @@ unsafe extern "system" fn win_event_proc(
                 }
             });
         }
-        // EVENT_OBJECT_CLOAKED => {
-        // if (!is_window_usable(hwnd) || GetWindow(hwnd, GW_OWNER) != NULL ||
-        //     should_exclude(hwnd))
-        //
-        // printf("[START]: EVENT_OBJECT_CLOAKED\n");
-        // handle_window_desktop_change(hwnd);
-        // printf("[END]: EVENT_OBJECT_CLOAKED\n");
-        // }
         _ => (),
     };
 }

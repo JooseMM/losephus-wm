@@ -18,11 +18,10 @@ use windows::{
         },
         UI::{
             HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::SetFocus,
             Shell::{IVirtualDesktopManager, VirtualDesktopManager},
             WindowsAndMessaging::{
-                BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindowRect, SWP_NOZORDER,
-                SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
+                EnumWindows, GetForegroundWindow, GetWindowRect, SWP_NOZORDER, SWP_SHOWWINDOW,
+                SetForegroundWindow, SetWindowPos,
             },
         },
     },
@@ -81,7 +80,6 @@ impl Display for DesktopFailure {
 }
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub struct State {
     desktop_manager: IVirtualDesktopManager,
     focus_window_handler: Option<HWND>,
@@ -91,7 +89,6 @@ pub struct State {
 }
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub struct Dimensions {
     width: i32,
     height: i32,
@@ -195,7 +192,6 @@ impl State {
                 dimensions,
             };
 
-            println!("tracked: {state}");
             Ok(set_thread_state(state))
         }
     }
@@ -208,12 +204,16 @@ impl State {
         self.dimensions.as_ref()
     }
 
-    pub fn apply_fibonacci_layout(&self, dimensions: &Dimensions) -> Result<(), DesktopFailure> {
+    pub fn apply_fibonacci_layout(&self) -> Result<(), DesktopFailure> {
         if self.desktops.is_empty() {
             return Err(DesktopFailure::WindowManipulationFailure(
                 "no desktops found.".into(),
             ));
         }
+
+        let dimensions = self.dimensions.as_ref().ok_or_else(|| {
+            DesktopFailure::WindowManipulationFailure("No dimensions found".into())
+        })?;
 
         const GOLDEN_RATIO: f32 = 1.618_f32;
 
@@ -236,7 +236,6 @@ impl State {
             .ok_or_else(|| DesktopFailure::DesktopNotFound)?;
 
         for (index, window) in windows.iter().enumerate() {
-            println!("tiling: {window}");
             window.unzoomed_if_needed();
             let target = window.handler();
 
@@ -369,6 +368,32 @@ impl State {
                 self.focus_desktop_id = None;
             }
         };
+
+        Ok(())
+    }
+
+    pub fn move_to_top(&mut self) -> Result<(), DesktopFailure> {
+        dbg!(self.focus_desktop_id, self.focus_window_handler);
+        let focus_desktop_id = self
+            .focus_desktop_id
+            .ok_or_else(|| DesktopFailure::DesktopNotFound)?;
+        let focus_handler = self.focus_window_handler.ok_or_else(|| {
+            DesktopFailure::WindowManipulationFailure("handler not being tracked".into())
+        })?;
+
+        let windows = self
+            .desktops
+            .get_mut(&focus_desktop_id)
+            .ok_or_else(|| DesktopFailure::DesktopNotFound)?;
+        let idx = windows
+            .iter()
+            .position(|w| w.handler() == focus_handler)
+            .ok_or_else(|| {
+                DesktopFailure::WindowManipulationFailure("handler not being tracked".into())
+            })?;
+
+        let window = windows.remove(idx);
+        windows.insert(0, window);
 
         Ok(())
     }
