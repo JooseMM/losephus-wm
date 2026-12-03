@@ -235,8 +235,6 @@ impl State {
             window.unzoomed_if_needed();
             let target = window.handler();
 
-            println!("{window}");
-
             let win_x = rx;
             let win_y = ry;
             let mut win_w = rw;
@@ -338,12 +336,12 @@ impl State {
             Some((index, windows)) => {
                 self.focus_desktop_index = Some(index);
                 windows.push(window);
-                self.focus_window_index = Some(windows.iter().count());
+                self.focus_window_index = Some(windows.iter().count().saturating_sub(1));
                 Ok(())
             }
             None => {
                 self.desktops.push((desktop_id, vec![window]));
-                self.focus_desktop_index = Some(self.desktops.iter().count());
+                self.focus_desktop_index = Some(self.desktops.iter().count().saturating_sub(1));
                 self.focus_desktop_index = Some(0);
                 Ok(())
             }

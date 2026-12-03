@@ -178,7 +178,6 @@ impl TrackableWindow {
         let default_err = Err(WindowFailure::UnusableWindowHandler(
             "unusable handler".into(),
         ));
-        // println!("{title}", title = get_window_title(hwnd));
         unsafe {
             /* is minimize */
             if IsIconic(hwnd).as_bool() {
