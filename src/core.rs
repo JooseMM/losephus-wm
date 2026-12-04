@@ -379,7 +379,7 @@ impl State {
             }
             None => {
                 for (_, w) in self.desktops.iter_mut() {
-                    w.retain_mut(|w| w.handler() == target.handler());
+                    w.retain_mut(|w| w.handler() != target.handler());
                 }
                 self.desktops.push((current_desktop, vec![target]));
                 self.focus_desktop_index = Some(self.desktops.iter().count());

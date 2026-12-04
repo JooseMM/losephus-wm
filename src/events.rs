@@ -28,6 +28,8 @@ pub enum HotkeyEvents {
 
     WmActionMoveToTop,
 
+    WmActionDebug,
+
     WmActionFocusDesktop1,
     WmActionFocusDesktop2,
     WmActionFocusDesktop3,
@@ -69,7 +71,19 @@ pub fn unregister_hotkeys() -> Result<(), HotkeysEventFailure> {
         UnregisterHotKey(None, HotkeyEvents::WmActionFocusDesktop2 as i32)
             .map_err(|e| HotkeysEventFailure::UnregisteringFailure(e.to_string()))?;
 
+        UnregisterHotKey(None, HotkeyEvents::WmActionFocusDesktop3 as i32)
+            .map_err(|e| HotkeysEventFailure::UnregisteringFailure(e.to_string()))?;
+
+        UnregisterHotKey(None, HotkeyEvents::WmActionFocusDesktop4 as i32)
+            .map_err(|e| HotkeysEventFailure::UnregisteringFailure(e.to_string()))?;
+
+        UnregisterHotKey(None, HotkeyEvents::WmActionFocusDesktop5 as i32)
+            .map_err(|e| HotkeysEventFailure::UnregisteringFailure(e.to_string()))?;
+
         UnregisterHotKey(None, HotkeyEvents::WmActionMoveToTop as i32)
+            .map_err(|e| HotkeysEventFailure::UnregisteringFailure(e.to_string()))?;
+
+        UnregisterHotKey(None, HotkeyEvents::WmActionDebug as i32)
             .map_err(|e| HotkeysEventFailure::UnregisteringFailure(e.to_string()))?;
     }
     Ok(())
@@ -162,6 +176,16 @@ pub fn register_hotkeys() -> Result<(), HotkeysEventFailure> {
             HotkeyEvents::WmActionMoveToTop as i32,
             MOD_ALT,
             0x46, /* F */
+        )
+        .map_err(|e| {
+            return HotkeysEventFailure::RegisteringFailure(e.to_string());
+        })?;
+
+        RegisterHotKey(
+            None,
+            HotkeyEvents::WmActionDebug as i32,
+            MOD_ALT,
+            0x44, /* D */
         )
         .map_err(|e| {
             return HotkeysEventFailure::RegisteringFailure(e.to_string());
@@ -279,6 +303,13 @@ pub fn initialize_event_listening() -> Option<String> {
                     if let Err(e) = ctx.apply_fibonacci_layout() {
                         eprintln!("ERROR: {e}");
                     }
+                });
+                continue;
+            }
+
+            if id == HotkeyEvents::WmActionDebug as i32 {
+                with_desktop_context_mut(|ctx| {
+                    dbg!(ctx);
                 });
                 continue;
             }
