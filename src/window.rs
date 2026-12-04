@@ -256,9 +256,23 @@ impl TrackableWindow {
                     Err(_) => return true.into(),
                 };
 
-            if let Ok(w) = TrackableWindow::new(hwnd, &desktop_manager) {
-                let windows = &mut *(lparam.0 as *mut Vec<TrackableWindow>);
-                windows.push(w);
+            let desktop_id = match desktop_manager.GetWindowDesktopId(hwnd) {
+                Ok(id) => id,
+                Err(_) => return true.into(),
+            };
+
+            let tracked = match TrackableWindow::new(hwnd, &desktop_manager) {
+                Ok(w) => w,
+                Err(_) => return true.into(),
+            };
+
+            let desktops = &mut *(lparam.0 as *mut Vec<(GUID, Vec<TrackableWindow>)>);
+            if let Some(windows) = desktops
+                .iter_mut()
+                .find(|(_desktop_id, _)| *_desktop_id == desktop_id)
+                .map(|(_, w)| w)
+            {
+                windows.push(tracked);
             }
         }
         true.into()

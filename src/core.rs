@@ -1,6 +1,7 @@
 use core::fmt;
 use std::{
     cell::RefCell,
+    collections::HashMap,
     fmt::{Display, Formatter},
     thread::sleep,
     time::Duration,
@@ -119,7 +120,6 @@ impl Dimensions {
 
 impl State {
     pub fn initialize() -> Result<(), DesktopFailure> {
-        let mut windows: Vec<TrackableWindow> = vec![];
         let mut focus_desktop_index: Option<usize> = None;
         let mut focus_window_index: Option<usize> = None;
         let mut dimensions: Option<Dimensions> = None;
@@ -142,41 +142,28 @@ impl State {
 
             EnumWindows(
                 Some(TrackableWindow::enum_window_callback),
-                LPARAM(&mut windows as *mut Vec<TrackableWindow> as isize),
+                LPARAM(&mut desktops as *mut Vec<(GUID, Vec<TrackableWindow>)> as isize),
             )
             .map_err(|e| DesktopFailure::TrackingWindowsFailure(e.to_string()))?;
 
             let focus_hwnd = GetForegroundWindow();
-
-            for (index, window) in windows.iter().enumerate() {
-                let id = desktop_manager
-                    .GetWindowDesktopId(window.handler())
-                    .map_err(|_| DesktopFailure::DesktopNotFound)?;
-
-                if let None = dimensions {
-                    dimensions = windows
-                        .first()
-                        .map(|w| extract_dimensions(w.handler()))
-                        .transpose()?;
+            for (d_index, (_, windows)) in desktops.iter().enumerate() {
+                for (w_index, w) in windows.iter().enumerate() {
+                    if w.handler() == focus_hwnd {
+                        focus_window_index = Some(w_index);
+                        break;
+                    }
                 }
 
-                let parent_index = desktops
-                    .iter()
-                    .position(|(_id, _)| id == *_id)
-                    .ok_or_else(|| DesktopFailure::DesktopNotFound)?;
+                if focus_window_index.is_some() {
+                    focus_desktop_index = Some(d_index);
+                    break;
+                }
+            }
 
-                desktops
-                    .get_mut(parent_index)
-                    .ok_or_else(|| DesktopFailure::DesktopNotFound)
-                    .map(|(_, w)| w)?
-                    .push(*window);
-
-                if let None = focus_window_index
-                    && !focus_hwnd.is_invalid()
-                    && focus_hwnd == window.handler()
-                {
-                    focus_desktop_index = Some(parent_index);
-                    focus_window_index = Some(index);
+            if let Some((_, windows)) = desktops.first() {
+                if let Some(w) = windows.first() {
+                    dimensions = Some(extract_dimensions(w.handler())?);
                 }
             }
 
@@ -349,43 +336,15 @@ impl State {
     }
 
     pub fn update_focus(&mut self, target: TrackableWindow) -> Result<(), DesktopFailure> {
-        let current_desktop = self.get_desktop_id(target.handler())?;
+        self.focus_window_index = None;
+        self.focus_desktop_index = None;
 
-        match self
-            .desktops
-            .iter()
-            .enumerate()
-            .position(|(_, (d_id, _))| *d_id == current_desktop)
-        {
-            Some(desktop_index) => {
-                for (index, (_, windows)) in self.desktops.iter_mut().enumerate() {
-                    if index == desktop_index {
-                        match windows.iter().position(|w| w.handler() == target.handler()) {
-                            Some(idx) => {
-                                self.focus_window_index = Some(idx);
-                            }
-                            None => {
-                                windows.push(target);
-                                self.focus_window_index = Some(0);
-                            }
-                        }
-
-                        self.focus_desktop_index = Some(index);
-                        continue;
-                    }
-
-                    windows.retain_mut(|w| w.handler() != target.handler());
-                }
+        for (desktop_idx, (_, windows)) in self.desktops.iter().enumerate() {
+            if let Some(window_idx) = windows.iter().position(|w| w.handler() == target.handler()) {
+                self.focus_desktop_index = Some(desktop_idx);
+                self.focus_window_index = Some(window_idx);
             }
-            None => {
-                for (_, w) in self.desktops.iter_mut() {
-                    w.retain_mut(|w| w.handler() != target.handler());
-                }
-                self.desktops.push((current_desktop, vec![target]));
-                self.focus_desktop_index = Some(self.desktops.iter().count());
-                self.focus_window_index = Some(0);
-            }
-        };
+        }
 
         Ok(())
     }
@@ -406,6 +365,47 @@ impl State {
 
         let window = windows.remove(focus_window_index);
         windows.insert(0, window);
+
+        Ok(())
+    }
+
+    pub fn sync_window_desktop(&mut self) -> Result<(), DesktopFailure> {
+        /* ----------------------- Window idx, Desktop idx */
+        let mut to_remove: HashMap<usize, usize> = HashMap::new();
+        let mut to_add: HashMap<GUID, HWND> = HashMap::new();
+
+        for (desktop_idx, (desktop_id, windows)) in self.desktops.iter().enumerate() {
+            for (w_idx, w) in windows.iter().enumerate() {
+                let found_desktop_id = self.get_desktop_id(w.handler())?;
+                if *desktop_id != found_desktop_id {
+                    to_remove.insert(w_idx, desktop_idx);
+                    to_add.insert(found_desktop_id, w.handler());
+                }
+            }
+        }
+
+        for (w_idx, d_idx) in to_remove.iter() {
+            self.desktops[*d_idx].1.remove(*w_idx);
+        }
+
+        for (desktop_id, hwnd) in to_add.iter() {
+            let window = TrackableWindow::new(*hwnd, &self.desktop_manager).map_err(|_| {
+                DesktopFailure::WindowManipulationFailure(
+                    "an invalid windows was being tracked".into(),
+                )
+            })?;
+            match self
+                .desktops
+                .iter_mut()
+                .find(|(d_id, _)| *d_id == *desktop_id)
+                .map(|(_, w)| w)
+            {
+                Some(w) => w.push(window),
+                None => self.desktops.push((*desktop_id, vec![window])),
+            }
+        }
+
+        self.desktops.retain(|(_, w)| !w.is_empty());
 
         Ok(())
     }

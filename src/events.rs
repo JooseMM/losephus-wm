@@ -344,6 +344,7 @@ unsafe extern "system" fn win_event_proc(
                 }
             });
         }
+
         EVENT_OBJECT_DESTROY => {
             if let Ok(closing) = DestroyedWindow::new(hwnd) {
                 with_desktop_context_mut(|state| match state.untrack_window(&closing) {
@@ -364,11 +365,17 @@ unsafe extern "system" fn win_event_proc(
 
         EVENT_SYSTEM_FOREGROUND => {
             with_desktop_context_mut(|state| {
-                if let Ok(window) = TrackableWindow::new(hwnd, state.desktop_manager()) {
-                    match state.update_focus(window) {
+                if let Ok(w) = TrackableWindow::new(hwnd, state.desktop_manager()) {
+                    match state.sync_window_desktop() {
                         Ok(_) => (),
                         Err(e) => eprint!("ERROR: {e}"),
                     }
+
+                    match state.update_focus(w) {
+                        Ok(_) => (),
+                        Err(e) => eprint!("ERROR: {e}"),
+                    };
+
                 }
             });
         }
